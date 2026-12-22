@@ -5,6 +5,8 @@ import json
 import unittest
 
 from anchorbrowser import InternalServerError, NotFoundError
+from langchain.agents import create_agent
+from langchain_core.messages import AIMessage
 
 from langchain_anchorbrowser import (
     AdvancedAnchorWebTaskTool,
@@ -22,6 +24,7 @@ from langchain_anchorbrowser import (
     StandardAnchorWebTaskTool,
 )
 from tests.fake_anchor_api import API_KEY, CDP_URL, LIVE_VIEW_URL, SESSION_ID, AnchorAPITestCase
+from tests.scripted_model import ScriptedToolCallingModel
 
 JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + bytes(range(256))
 HTML = "<html><body><h1>Example Domain</h1></body></html>"
@@ -150,6 +153,45 @@ class TestWebTaskTools(AnchorAPITestCase):
         AdvancedAnchorWebTaskTool().invoke({"prompt": "Read the heading", "url": "https://example.com"})
 
         self.assertEqual(self.sent_body(), {"prompt": "Read the heading", "url": "https://example.com"})
+
+    def test_advanced_task_takes_the_output_schema_as_a_json_string(self):
+        schema = {"type": "object", "properties": {"heading": {"type": "string"}}}
+
+        AdvancedAnchorWebTaskTool().invoke({"prompt": "Read the heading", "output_schema": json.dumps(schema)})
+
+        self.assertEqual(self.sent_body()["output_schema"], schema)
+
+    def test_advanced_task_with_an_empty_output_schema_sends_none(self):
+        for empty in ({}, "{}", "", " "):
+            with self.subTest(output_schema=empty):
+                self.api.requests.clear()
+
+                AdvancedAnchorWebTaskTool().invoke(
+                    {"prompt": "Read the heading", "url": "https://example.com", "output_schema": empty})
+
+                self.assertEqual(self.sent_body(), {"prompt": "Read the heading", "url": "https://example.com"})
+
+    def test_advanced_task_rejects_an_invalid_output_schema_without_calling_the_api(self):
+        for invalid, problem in (("{not json", "not valid JSON"), ("[1]", "must be a JSON object"),
+                                 ("[" * 200_000, "not valid JSON")):
+            with self.subTest(output_schema=invalid), self.assertRaisesRegex(ValueError, problem):
+                AdvancedAnchorWebTaskTool().invoke({"prompt": "Read the heading", "output_schema": invalid})
+
+        self.assertEqual(self.api.requests, [])
+
+    def test_invalid_output_schema_from_a_model_comes_back_as_a_tool_error(self):
+        model = ScriptedToolCallingModel(messages=iter([
+            AIMessage(content="", tool_calls=[{"name": "advanced_anchor_web_task_tool", "id": "call-1", "args": {
+                "prompt": "Read the heading", "output_schema": "{not json"}}]),
+            AIMessage(content="The schema was not valid."),
+        ]))
+
+        result = create_agent(model, tools=[AdvancedAnchorWebTaskTool()]).invoke(
+            {"messages": [{"role": "user", "content": "Read the heading"}]})
+
+        self.assertIn("not valid JSON", result["messages"][2].content)
+        self.assertEqual(result["messages"][-1].content, "The schema was not valid.")
+        self.assertEqual(self.api.requests, [])
 
 
 class TestTaskTools(AnchorAPITestCase):

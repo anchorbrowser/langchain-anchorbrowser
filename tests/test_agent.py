@@ -3,18 +3,13 @@
 import json
 
 from langchain.agents import create_agent
-from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, ToolMessage
 
 from langchain_anchorbrowser import AnchorContentTool, SimpleAnchorWebTaskTool
 from tests.fake_anchor_api import AnchorAPITestCase
+from tests.scripted_model import ScriptedToolCallingModel
 
 HTML = "<html><body><h1>Example Domain</h1></body></html>"
-
-
-class ScriptedToolCallingModel(GenericFakeChatModel):
-    def bind_tools(self, tools, **kwargs):
-        return self
 
 
 class TestCreateAgent(AnchorAPITestCase):

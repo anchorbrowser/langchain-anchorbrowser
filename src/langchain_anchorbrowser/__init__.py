@@ -14,8 +14,13 @@ from .AnchorWebTaskTool import (
     SimpleAnchorWebTaskTool,
     StandardAnchorWebTaskTool,
 )
+from .sessions import SESSION_PRESETS, session_options
+
+# The LangGraph tools and the create_agent middleware need optional packages, so they are not
+# imported here: see langchain_anchorbrowser.langgraph and langchain_anchorbrowser.middleware.
 
 __all__ = [
+    "SESSION_PRESETS",
     "AdvancedAnchorWebTaskTool",
     "AnchorBaseTool",
     "AnchorContentTool",
@@ -30,4 +35,5 @@ __all__ = [
     "AnchorWebTaskToolKit",
     "SimpleAnchorWebTaskTool",
     "StandardAnchorWebTaskTool",
+    "session_options",
 ]

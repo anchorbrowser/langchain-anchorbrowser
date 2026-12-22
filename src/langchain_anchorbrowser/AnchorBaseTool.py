@@ -10,6 +10,8 @@ from typing import Any
 from anchorbrowser import Anchorbrowser
 from pydantic import SecretStr
 
+from .sessions import end_session, start_session
+
 
 class AnchorClient:
     """Singleton class to ensure only one Anchor Browser client instance exists"""
@@ -56,6 +58,9 @@ class AnchorBaseTool:
     Provides shared client initialization and a default _run implementation
     that creates a browser session, calls ``client.tools.<client_function_name>``
     in it and deletes the session again.
+
+    The session starts from the tool's ``session_preset`` and ``session_options``
+    fields, see :func:`langchain_anchorbrowser.session_options`.
     """
     _anchor_api_key: SecretStr | None = None
     _anchor_client: Anchorbrowser | None = None
@@ -91,9 +96,9 @@ class AnchorBaseTool:
             request_body["prompt"] += ". Ignore the starting url."
 
         start_time = time.time()
-        # session.data also carries cdp_url, a credential-bearing websocket URL: never log it.
-        session_id = self.client.sessions.create_session().data.id
-        self.logger.info("Created Anchor session %s", session_id)
+        session_id = start_session(
+            self.client, getattr(self, "session_preset", None), getattr(self, "session_options", None)
+        ).id
 
         try:
             client_func = getattr(self.client.tools, function_name)
@@ -111,8 +116,4 @@ class AnchorBaseTool:
             return result
 
     def _close_session(self, session_id: str) -> None:
-        try:
-            self.client.sessions.delete_session(session_id)
-            self.logger.info("Closed Anchor session %s", session_id)
-        except Exception:
-            self.logger.warning("Failed to close Anchor session %s", session_id, exc_info=True)
+        end_session(self.client, session_id)

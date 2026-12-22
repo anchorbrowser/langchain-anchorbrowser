@@ -1,7 +1,10 @@
+from typing import Any
+
 from langchain_core.tools import BaseTool
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .AnchorBaseTool import AnchorBaseTool
+from .sessions import session_options
 
 
 class AnchorScreenshotTool(AnchorBaseTool, BaseTool):
@@ -10,6 +13,13 @@ class AnchorScreenshotTool(AnchorBaseTool, BaseTool):
     name: str = "anchor_screenshot_tool"
     description: str = "Take a screenshot of a webpage using Anchor Browser. Returns the image as a base64-encoded string."
     client_function_name: str = "screenshot_webpage"
+    session_preset: str | None = None
+    session_options: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _session_settings_are_known(self) -> "AnchorScreenshotTool":
+        session_options(self.session_preset, self.session_options)
+        return self
 
     class InputSchema(BaseModel):
         url: str = Field(description="The URL of the webpage to screenshot")
