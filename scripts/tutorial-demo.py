@@ -1,12 +1,14 @@
 """
-Tutorial demo for Anchor Browser tools with LangChain 1.x.
+Tutorial demo for Anchor Browser tools with LangChain 1.3 or later.
 
 Requirements:
-    pip install langchain-anchorbrowser langchain langchain-openai
+    pip install "langchain-anchorbrowser[langgraph]" langchain langchain-openai
 
 Environment variables:
-    ANCHORBROWSER_API_KEY  - your Anchor Browser API key
-    OPENAI_API_KEY         - your OpenAI API key (prompted for if missing)
+    ANCHORBROWSER_API_KEY         - your Anchor Browser API key
+    OPENAI_API_KEY                - your OpenAI API key (prompted for if missing)
+    ANCHORBROWSER_SESSION_PRESET  - optional: the default session needs Anchor's Growth plan. Set
+                                    stealth-starter on the Starter or Team plan, basic on the Free plan
 """
 
 import base64
@@ -19,6 +21,7 @@ sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "s
 from langchain.agents import create_agent
 
 from langchain_anchorbrowser import AnchorContentTool, AnchorScreenshotTool, AnchorWebTaskToolKit
+from langchain_anchorbrowser.middleware import AnchorBrowserMiddleware
 
 if not os.environ.get("OPENAI_API_KEY"):
     os.environ["OPENAI_API_KEY"] = getpass.getpass("Enter API key for OpenAI: ")
@@ -42,37 +45,43 @@ html = content_tool.invoke({"url": "https://www.example.com"})
 print(f"Content result: {html[:100]}...")
 
 print("\n3. Performing web task...")
-web_task_result = simple_web_task_tool.invoke({"prompt": "What is the weather in Tokyo?"})
+web_task_result = simple_web_task_tool.invoke({
+    "prompt": "What is the title of the first book on this page?",
+    "url": "https://books.toscrape.com",
+})
 print(f"Web task result: {web_task_result[:500]}")
 
 print("\n" + "=" * 50 + "\n")
 
-print("Example 2: Using the tools from an agent")
+print("Example 2: An agent with its own browser")
 print("-" * 40)
 
-# The screenshot tool is left out: its base64 output is meant for code, not for a text model's context.
+# The middleware opens one browser session for each run of the agent and closes it at the end.
+# Every anchor_browser_task call of a run continues in that browser.
 agent = create_agent(
-    "openai:gpt-4o-mini",
-    tools=[content_tool, simple_web_task_tool, advanced_web_task_tool],
+    "openai:gpt-6-luna",
+    tools=[content_tool],
+    middleware=[AnchorBrowserMiddleware()],
     system_prompt=(
         "You are a helpful assistant that can interact with web pages using Anchor Browser. Tools:\n"
-        "1. anchor_content_tool - get the rendered HTML of a webpage\n"
-        "2. simple_anchor_web_task_tool - perform simple web tasks\n"
-        "3. advanced_anchor_web_task_tool - perform web tasks with a structured output schema\n"
-        "Choose the appropriate tool based on the complexity of the user's request."
+        "1. anchor_browser_task - give the browser a task in plain language. It keeps its tabs between tasks\n"
+        "2. anchor_browser_pages - list the tabs that are open in the browser\n"
+        "3. anchor_content_tool - get the rendered HTML of one public page. It does not share the browser's "
+        "cookies or logins\n"
+        "Choose the appropriate tool based on the user's request."
     ),
 )
 
 test_prompts = [
-    "What is the main heading on example.com?",
-    "Go to a random website and tell me what the page is about",
+    "Which book in the Travel category of https://books.toscrape.com is the cheapest?",
+    "What is the main heading on https://example.com?",
 ]
 
 for i, test_prompt in enumerate(test_prompts, 1):
     print(f"\nTest {i}: {test_prompt}")
     print("-" * 30)
     result = agent.invoke({"messages": [{"role": "user", "content": test_prompt}]})
-    output = result["messages"][-1].content
+    output = result["messages"][-1].text
     if len(output) > 500:
         output = output[:500] + "..."
     print(f"Result: {output}")

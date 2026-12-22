@@ -1,73 +1,86 @@
 """
-Anchor Browser tools on their own and inside a LangChain 1.x agent.
+A LangChain agent with an Anchor browser.
+
+AnchorBrowserMiddleware opens one cloud browser when the agent starts and closes it when
+the agent finishes. The agent works through a catalog step by step in that browser and
+answers with structured data. The script prints a live view link, so you can watch.
 
 Requirements:
-    pip install langchain-anchorbrowser langchain langchain-openai
+    pip install "langchain-anchorbrowser[langgraph]" langchain langchain-openai
 
 Environment variables:
-    ANCHORBROWSER_API_KEY  - your Anchor Browser API key
-    OPENAI_API_KEY         - your OpenAI API key (only needed for the agent part)
+    ANCHORBROWSER_API_KEY         - your Anchor Browser API key
+    OPENAI_API_KEY                - your OpenAI API key
+    ANCHOR_EXAMPLE_MODEL          - optional: a LangChain model id to use in place of openai:gpt-6-luna
+    ANCHORBROWSER_SESSION_PRESET  - optional: the default session needs Anchor's Growth plan. Set
+                                    stealth-starter on the Starter or Team plan, basic on the Free plan
 """
 
-import base64
-import importlib.util
 import os
 import sys
 
-from langchain_anchorbrowser import AnchorContentTool, AnchorScreenshotTool, SimpleAnchorWebTaskTool
+from langchain.agents import create_agent
+from pydantic import BaseModel, Field
+
+from langchain_anchorbrowser.middleware import AnchorBrowserMiddleware
+
+MODEL = os.environ.get("ANCHOR_EXAMPLE_MODEL", "openai:gpt-6-luna")
+QUESTION = "Which three books in the Travel category of https://books.toscrape.com are the cheapest?"
 
 
-def demo_direct_tools():
-    print("=== Direct tool usage ===\n")
-
-    html = AnchorContentTool().invoke({"url": "https://example.com"})
-    print(f"Fetched {len(html)} characters of HTML. First 200:")
-    print(html[:200])
-    print()
-
-    encoded = AnchorScreenshotTool().invoke({"url": "https://example.com", "width": 1280, "height": 720})
-    image = base64.b64decode(encoded)
-    extension = "png" if image.startswith(b"\x89PNG") else "jpg"
-    path = f"example-screenshot.{extension}"
-    with open(path, "wb") as f:
-        f.write(image)
-    print(f"Saved screenshot to {path} ({len(image)} bytes)\n")
+class Book(BaseModel):
+    title: str
+    price: str = Field(description="The price as the site shows it, with the currency sign")
 
 
-def demo_agent():
-    print("=== Agent with create_agent ===\n")
+class CheapestBooks(BaseModel):
+    books: list[Book] = Field(description="The cheapest books, cheapest first")
 
-    if not (importlib.util.find_spec("langchain") and importlib.util.find_spec("langchain_openai")):
-        print("Install langchain and langchain-openai to run the agent example:")
-        print("  pip install langchain langchain-openai")
-        return
 
-    if not os.environ.get("OPENAI_API_KEY"):
-        print("Set OPENAI_API_KEY to run the agent example.")
-        return
-
-    from langchain.agents import create_agent
-
-    # The screenshot tool is left out: its base64 output is meant for code, not for a text model's context.
+def main() -> None:
+    # The session starts with Anchor's recommended configuration for sites that block automation:
+    # proxy, CAPTCHA solving and extra stealth. Pass session_preset or session_options to change it.
+    # max_steps limits the steps, and the cost, of each browser task.
+    browser = AnchorBrowserMiddleware(max_steps=25)
     agent = create_agent(
-        "openai:gpt-4o-mini",
-        tools=[AnchorContentTool(), SimpleAnchorWebTaskTool()],
+        MODEL,
+        middleware=[browser],
+        response_format=CheapestBooks,
         system_prompt=(
-            "You browse the web with Anchor Browser. Use anchor_content_tool to read a page's HTML "
-            "and simple_anchor_web_task_tool for anything that needs clicking or navigation."
+            "You answer questions by using a real browser. Give the browser one clear task at a time and build "
+            "on what the last task found. The browser keeps its tabs between tasks."
         ),
     )
 
-    result = agent.invoke({
-        "messages": [{"role": "user", "content": "What is the main heading on https://example.com?"}]
-    })
-    print("Agent response:", result["messages"][-1].content)
+    answer, session = None, {}
+    try:
+        for update in agent.stream({"messages": [{"role": "user", "content": QUESTION}]}, stream_mode="updates"):
+            for change in update.values():
+                if not change:
+                    continue
+                if "anchor_session_id" in change:
+                    session = change
+                if change.get("anchor_live_view_url"):
+                    print(f"Watch the browser: {change['anchor_live_view_url']}\n")
+                for message in change.get("messages", []):
+                    for tool_call in getattr(message, "tool_calls", []):
+                        print(f"-> {tool_call['name']} {tool_call['args']}")
+                    if message.type == "tool":
+                        print(f"<- {message.text[:300]}\n")
+                answer = change.get("structured_response", answer)
+    finally:
+        # The middleware closes the session after the agent's last step. This covers a run that stops before it.
+        browser.toolkit.close_session(session)
+
+    if answer is None:
+        sys.exit("The agent finished without an answer.")
+    for book in answer.books:
+        print(f"{book.price:>8}  {book.title}")
 
 
 if __name__ == "__main__":
-    if not os.environ.get("ANCHORBROWSER_API_KEY"):
-        print("Set ANCHORBROWSER_API_KEY before running this example.")
-        sys.exit(1)
-
-    demo_direct_tools()
-    demo_agent()
+    needed = ["ANCHORBROWSER_API_KEY"] + (["OPENAI_API_KEY"] if MODEL.startswith("openai:") else [])
+    missing = [name for name in needed if not os.environ.get(name)]
+    if missing:
+        sys.exit(f"Set {' and '.join(missing)} before running this example.")
+    main()

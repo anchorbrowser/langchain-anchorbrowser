@@ -13,7 +13,11 @@ class AnchorContentTool(AnchorBaseTool, BaseTool):
     """
 
     name: str = "anchor_content_tool"
-    description: str = "Get the fully rendered HTML of a webpage using Anchor Browser"
+    description: str = (
+        "Get the fully rendered HTML of a webpage through Anchor's Web Unlocker. It runs the page's JavaScript and "
+        "gets past most bot checks and CAPTCHAs, so use it for pages that block plain HTTP requests. It is a "
+        "separate request: it does not use the cookies or logins of a browser session."
+    )
 
     class InputSchema(BaseModel):
         url: str = Field(description="The URL of the webpage to get content from")
